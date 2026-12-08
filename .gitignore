@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+data/storage/
+data/*.db
+.env
+deploy/.env
+*.pt
+*.onnx
+!data/datasets/README.md

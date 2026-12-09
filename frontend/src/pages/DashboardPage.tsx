@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -200,7 +201,19 @@ export const DashboardPage: React.FC = () => {
               ) : (
                 <List dense>
                   {data.recent_alerts.map((a) => (
-                    <ListItem key={a.id} divider>
+                    <ListItem
+                      key={a.id}
+                      divider
+                      secondaryAction={
+                        <Button
+                          size="small"
+                          component={RouterLink}
+                          to={`/incidents?incidentId=${a.incident_id}`}
+                        >
+                          View
+                        </Button>
+                      }
+                    >
                       <ListItemText
                         primary={
                           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -214,7 +227,7 @@ export const DashboardPage: React.FC = () => {
                             </Typography>
                           </Box>
                         }
-                        secondary={a.message}
+                        secondary={`${a.message} • ${new Date(a.created_at).toLocaleString()}`}
                       />
                     </ListItem>
                   ))}

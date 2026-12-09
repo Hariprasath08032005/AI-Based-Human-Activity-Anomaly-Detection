@@ -190,17 +190,31 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                       <Typography variant="caption" fontWeight={700} color="error.light">
                         {a.severity.toUpperCase()}
                       </Typography>
-                      {!a.is_acknowledged && hasRole("admin", "operator") && (
-                        <Button size="small" onClick={() => acknowledgeAlert(a.id)}>
-                          Ack
+                      <Box sx={{ display: "flex", gap: 0.5 }}>
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            setAlertAnchor(null);
+                            navigate(`/incidents?incidentId=${a.incident_id}`);
+                          }}
+                        >
+                          View
                         </Button>
-                      )}
+                        {!a.is_acknowledged && hasRole("admin", "operator") && (
+                          <Button size="small" onClick={() => acknowledgeAlert(a.id)}>
+                            Ack
+                          </Button>
+                        )}
+                      </Box>
                     </Box>
                     <Typography variant="body2" fontWeight={600}>
                       {a.title}
                     </Typography>
-                    <Typography variant="caption" color="text.secondary">
+                    <Typography variant="caption" color="text.secondary" display="block">
                       {a.message}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {new Date(a.created_at).toLocaleString()}
                     </Typography>
                   </Box>
                 ))

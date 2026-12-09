@@ -120,6 +120,7 @@ export interface IncidentFeedback {
   id: number;
   incident_id: number;
   user_id?: number;
+  reviewer_username?: string;
   decision: "true_alert" | "false_alarm";
   notes?: string;
   suggested_threshold?: number;
@@ -141,6 +142,9 @@ export interface Incident {
   explanation: string;
   clip_storage_key?: string;
   thumbnail_key?: string;
+  reviewed_by?: number;
+  reviewed_by_username?: string;
+  reviewed_at?: string;
   created_at: string;
   feedback_items: IncidentFeedback[];
 }

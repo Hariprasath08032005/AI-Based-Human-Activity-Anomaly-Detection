@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -6,8 +7,10 @@ import {
   Card,
   CardContent,
   Chip,
+  Divider,
   Grid,
   MenuItem,
+  Stack,
   Table,
   TableBody,
   TableCell,
@@ -16,12 +19,16 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { Download } from "@mui/icons-material";
-import { api, authUrlWithToken, Camera, Incident } from "../api/client";
+import { CheckCircle, Download, HighlightOff } from "@mui/icons-material";
+import { api, authUrlWithToken, Camera, extractApiError, Incident } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 
 export const IncidentsPage: React.FC = () => {
   const { hasRole } = useAuth();
+  const [searchParams] = useSearchParams();
+  const initialIncidentId = searchParams.get("incidentId")
+    ? Number(searchParams.get("incidentId"))
+    : undefined;
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [cameras, setCameras] = useState<Camera[]>([]);
   const [selected, setSelected] = useState<Incident | null>(null);
@@ -29,24 +36,37 @@ export const IncidentsPage: React.FC = () => {
   const [filterCamera, setFilterCamera] = useState<string>("");
   const [filterSeverity, setFilterSeverity] = useState<string>("");
   const [filterStatus, setFilterStatus] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
 
-  const [decision, setDecision] = useState<"true_alert" | "false_alarm">("true_alert");
   const [notes, setNotes] = useState("");
   const [suggestedThreshold, setSuggestedThreshold] = useState<string>("");
+  const [submittingDecision, setSubmittingDecision] = useState<"true_alert" | "false_alarm" | null>(
+    null
+  );
+  const [retryingClip, setRetryingClip] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
-  const loadIncidents = async () => {
+  const loadIncidents = async (keepSelectedId?: number) => {
     const params: Record<string, string> = {};
     if (filterCamera) params.camera_id = filterCamera;
     if (filterSeverity) params.severity = filterSeverity;
     if (filterStatus) params.status = filterStatus;
+    if (searchQuery.trim()) params.search = searchQuery.trim();
+    if (dateFrom) params.date_from = new Date(dateFrom).toISOString();
+    if (dateTo) params.date_to = new Date(dateTo).toISOString();
     const res = await api.get<Incident[]>("/incidents", { params });
     setIncidents(res.data);
-    if (selected) {
-      const updated = res.data.find((i) => i.id === selected.id) || res.data[0] || null;
+    const targetId = keepSelectedId ?? selected?.id ?? initialIncidentId;
+    if (targetId) {
+      const updated = res.data.find((i) => i.id === targetId) || res.data[0] || null;
       setSelected(updated);
     } else if (res.data.length > 0) {
       setSelected(res.data[0]);
+    } else {
+      setSelected(null);
     }
   };
 
@@ -55,21 +75,34 @@ export const IncidentsPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadIncidents();
-  }, [filterCamera, filterSeverity, filterStatus]);
+    loadIncidents(initialIncidentId);
+  }, [filterCamera, filterSeverity, filterStatus, searchQuery, dateFrom, dateTo, initialIncidentId]);
 
-  const submitReview = async () => {
-    if (!selected) return;
+  const submitReview = async (decision: "true_alert" | "false_alarm") => {
+    if (!selected || submittingDecision) return;
     setFeedbackMsg(null);
-    await api.post(`/incidents/${selected.id}/review`, {
-      decision,
-      notes: notes || undefined,
-      suggested_threshold: suggestedThreshold ? Number(suggestedThreshold) : undefined,
-    });
-    setNotes("");
-    setSuggestedThreshold("");
-    setFeedbackMsg("Operator review recorded.");
-    await loadIncidents();
+    setFeedbackError(null);
+    setSubmittingDecision(decision);
+    try {
+      const res = await api.post<Incident>(`/incidents/${selected.id}/review`, {
+        decision,
+        notes: notes.trim() || undefined,
+        suggested_threshold: suggestedThreshold ? Number(suggestedThreshold) : undefined,
+      });
+      setNotes("");
+      setSuggestedThreshold("");
+      setSelected(res.data);
+      setFeedbackMsg(
+        `Incident #${selected.id} marked as ${
+          decision === "true_alert" ? "True Alert" : "False Alarm"
+        }.`
+      );
+      await loadIncidents(selected.id);
+    } catch (err: any) {
+      setFeedbackError(extractApiError(err, "Failed to save operator feedback."));
+    } finally {
+      setSubmittingDecision(null);
+    }
   };
 
   return (
@@ -81,12 +114,19 @@ export const IncidentsPage: React.FC = () => {
       <Card sx={{ mb: 3 }}>
         <CardContent sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
           <TextField
+            size="small"
+            label="Search (ID, camera, explanation)"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            sx={{ minWidth: 220 }}
+          />
+          <TextField
             select
             size="small"
             label="Camera"
             value={filterCamera}
             onChange={(e) => setFilterCamera(e.target.value)}
-            sx={{ minWidth: 180 }}
+            sx={{ minWidth: 160 }}
           >
             <MenuItem value="">All Cameras</MenuItem>
             {cameras.map((c) => (
@@ -101,7 +141,7 @@ export const IncidentsPage: React.FC = () => {
             label="Severity"
             value={filterSeverity}
             onChange={(e) => setFilterSeverity(e.target.value)}
-            sx={{ minWidth: 150 }}
+            sx={{ minWidth: 130 }}
           >
             <MenuItem value="">All</MenuItem>
             <MenuItem value="low">Low</MenuItem>
@@ -115,15 +155,65 @@ export const IncidentsPage: React.FC = () => {
             label="Status"
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
-            sx={{ minWidth: 160 }}
+            sx={{ minWidth: 140 }}
           >
             <MenuItem value="">All</MenuItem>
             <MenuItem value="unreviewed">Unreviewed</MenuItem>
             <MenuItem value="true_alert">True Alert</MenuItem>
             <MenuItem value="false_alarm">False Alarm</MenuItem>
           </TextField>
+          <TextField
+            size="small"
+            type="datetime-local"
+            label="From"
+            InputLabelProps={{ shrink: true }}
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+          />
+          <TextField
+            size="small"
+            type="datetime-local"
+            label="To"
+            InputLabelProps={{ shrink: true }}
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+          />
         </CardContent>
       </Card>
+
+      {incidents.length > 0 && (
+        <Card sx={{ mb: 3 }}>
+          <CardContent>
+            <Typography variant="subtitle2" gutterBottom>
+              Incident Timeline (Chronological)
+            </Typography>
+            <Stack direction="row" spacing={1} sx={{ overflowX: "auto", pb: 0.5 }}>
+              {[...incidents]
+                .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+                .map((inc) => (
+                  <Chip
+                    key={inc.id}
+                    clickable
+                    onClick={() => {
+                      setSelected(inc);
+                      setFeedbackMsg(null);
+                      setFeedbackError(null);
+                    }}
+                    color={
+                      selected?.id === inc.id
+                        ? "primary"
+                        : inc.severity === "critical" || inc.severity === "high"
+                        ? "error"
+                        : "default"
+                    }
+                    variant={selected?.id === inc.id ? "filled" : "outlined"}
+                    label={`#${inc.id} • ${inc.camera_name || `Cam ${inc.camera_id}`} (${inc.start_timestamp_sec.toFixed(1)}s–${inc.end_timestamp_sec.toFixed(1)}s)`}
+                  />
+                ))}
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
 
       <Grid container spacing={3}>
         <Grid item xs={12} lg={7}>
@@ -149,7 +239,11 @@ export const IncidentsPage: React.FC = () => {
                       key={inc.id}
                       hover
                       selected={selected?.id === inc.id}
-                      onClick={() => setSelected(inc)}
+                      onClick={() => {
+                        setSelected(inc);
+                        setFeedbackMsg(null);
+                        setFeedbackError(null);
+                      }}
                       sx={{ cursor: "pointer" }}
                     >
                       <TableCell>#{inc.id}</TableCell>
@@ -162,12 +256,16 @@ export const IncidentsPage: React.FC = () => {
                         <Chip
                           label={inc.severity}
                           size="small"
-                          color={inc.severity === "critical" || inc.severity === "high" ? "error" : "warning"}
+                          color={
+                            inc.severity === "critical" || inc.severity === "high"
+                              ? "error"
+                              : "warning"
+                          }
                         />
                       </TableCell>
                       <TableCell>
                         <Chip
-                          label={inc.status}
+                          label={inc.status.replace("_", " ")}
                           size="small"
                           color={
                             inc.status === "true_alert"
@@ -217,13 +315,50 @@ export const IncidentsPage: React.FC = () => {
                     controls
                     style={{ width: "100%", borderRadius: 8, background: "#000" }}
                   />
-                ) : selected.thumbnail_key ? (
-                  <img
-                    src={authUrlWithToken(`/incidents/${selected.id}/thumbnail`)}
-                    alt="Incident frame"
-                    style={{ width: "100%", borderRadius: 8 }}
-                  />
-                ) : null}
+                ) : (
+                  <Box>
+                    {selected.thumbnail_key && (
+                      <img
+                        src={authUrlWithToken(`/incidents/${selected.id}/thumbnail`)}
+                        alt="Incident frame"
+                        style={{ width: "100%", borderRadius: 8, marginBottom: 8 }}
+                      />
+                    )}
+                    <Alert
+                      severity="warning"
+                      action={
+                        hasRole("admin", "operator") && (
+                          <Button
+                            size="small"
+                            color="inherit"
+                            disabled={retryingClip}
+                            onClick={async () => {
+                              setRetryingClip(true);
+                              setFeedbackError(null);
+                              try {
+                                const res = await api.post<Incident>(
+                                  `/incidents/${selected.id}/retry-clip`
+                                );
+                                setSelected(res.data);
+                                await loadIncidents(selected.id);
+                              } catch (err: any) {
+                                setFeedbackError(
+                                  extractApiError(err, "Clip extraction retry failed.")
+                                );
+                              } finally {
+                                setRetryingClip(false);
+                              }
+                            }}
+                          >
+                            {retryingClip ? "Retrying..." : "Retry Clip"}
+                          </Button>
+                        )
+                      }
+                    >
+                      Incident clip not available.
+                    </Alert>
+                  </Box>
+                )}
 
                 <Typography variant="body2">{selected.explanation}</Typography>
 
@@ -234,21 +369,33 @@ export const IncidentsPage: React.FC = () => {
                   {selected.end_timestamp_sec.toFixed(2)}s
                 </Typography>
 
+                <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: "rgba(148, 163, 184, 0.06)" }}>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Review Status:{" "}
+                    <strong>{selected.status.replace("_", " ").toUpperCase()}</strong>
+                  </Typography>
+                  {selected.reviewed_at ? (
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      Reviewed by:{" "}
+                      <strong>
+                        {selected.reviewed_by_username ||
+                          (selected.reviewed_by ? `User #${selected.reviewed_by}` : "Unknown")}
+                      </strong>{" "}
+                      at {new Date(selected.reviewed_at).toLocaleString()}
+                    </Typography>
+                  ) : (
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      Awaiting operator review.
+                    </Typography>
+                  )}
+                </Box>
+
+                {feedbackError && <Alert severity="error">{feedbackError}</Alert>}
                 {feedbackMsg && <Alert severity="success">{feedbackMsg}</Alert>}
 
                 {hasRole("admin", "operator") && (
-                  <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, pt: 1 }}>
-                    <Typography variant="subtitle2">Operator Review & Threshold Feedback</Typography>
-                    <TextField
-                      select
-                      size="small"
-                      label="Classification Decision"
-                      value={decision}
-                      onChange={(e) => setDecision(e.target.value as any)}
-                    >
-                      <MenuItem value="true_alert">True Alert</MenuItem>
-                      <MenuItem value="false_alarm">False Alarm</MenuItem>
-                    </TextField>
+                  <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, pt: 0.5 }}>
+                    <Typography variant="subtitle2">Operator Review & Feedback</Typography>
                     <TextField
                       size="small"
                       label="Suggested Threshold (optional, 0.05 - 1.0)"
@@ -256,30 +403,74 @@ export const IncidentsPage: React.FC = () => {
                       inputProps={{ step: 0.05, min: 0.05, max: 1.0 }}
                       value={suggestedThreshold}
                       onChange={(e) => setSuggestedThreshold(e.target.value)}
+                      disabled={submittingDecision !== null}
                     />
                     <TextField
                       size="small"
-                      label="Operator Notes"
+                      label="Operator Notes (optional)"
                       multiline
                       minRows={2}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
+                      disabled={submittingDecision !== null}
                     />
-                    <Button variant="contained" onClick={submitReview}>
-                      Save Review Decision
-                    </Button>
+                    <Stack direction="row" spacing={1.5}>
+                      <Button
+                        fullWidth
+                        variant="contained"
+                        color="success"
+                        startIcon={<CheckCircle />}
+                        disabled={submittingDecision !== null}
+                        onClick={() => submitReview("true_alert")}
+                      >
+                        {submittingDecision === "true_alert" ? "Saving..." : "True Alert"}
+                      </Button>
+                      <Button
+                        fullWidth
+                        variant="outlined"
+                        color="warning"
+                        startIcon={<HighlightOff />}
+                        disabled={submittingDecision !== null}
+                        onClick={() => submitReview("false_alarm")}
+                      >
+                        {submittingDecision === "false_alarm" ? "Saving..." : "False Alarm"}
+                      </Button>
+                    </Stack>
                   </Box>
                 )}
 
                 {selected.feedback_items.length > 0 && (
                   <Box>
+                    <Divider sx={{ mb: 1.5 }} />
                     <Typography variant="subtitle2" gutterBottom>
-                      Review History
+                      Saved Feedback History ({selected.feedback_items.length})
                     </Typography>
                     {selected.feedback_items.map((fb) => (
-                      <Typography key={fb.id} variant="caption" display="block" color="text.secondary">
-                        • {fb.decision} {fb.notes ? `— ${fb.notes}` : ""}
-                      </Typography>
+                      <Box
+                        key={fb.id}
+                        sx={{
+                          p: 1,
+                          mb: 1,
+                          borderRadius: 1,
+                          border: "1px solid rgba(148, 163, 184, 0.14)",
+                        }}
+                      >
+                        <Typography variant="caption" fontWeight={600} display="block">
+                          {fb.decision === "true_alert" ? "True Alert" : "False Alarm"} •{" "}
+                          {fb.reviewer_username || (fb.user_id ? `User #${fb.user_id}` : "User")}{" "}
+                          • {new Date(fb.created_at).toLocaleString()}
+                        </Typography>
+                        {fb.suggested_threshold !== null && fb.suggested_threshold !== undefined && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Suggested threshold: {fb.suggested_threshold.toFixed(2)}
+                          </Typography>
+                        )}
+                        {fb.notes && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Notes: {fb.notes}
+                          </Typography>
+                        )}
+                      </Box>
                     ))}
                   </Box>
                 )}
@@ -288,7 +479,9 @@ export const IncidentsPage: React.FC = () => {
           ) : (
             <Card>
               <CardContent>
-                <Typography color="text.secondary">Select an incident to inspect clip and review.</Typography>
+                <Typography color="text.secondary">
+                  Select an incident to inspect its clip and submit operator feedback.
+                </Typography>
               </CardContent>
             </Card>
           )}

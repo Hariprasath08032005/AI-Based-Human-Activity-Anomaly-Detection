@@ -14,7 +14,7 @@ from backend.app.models.incident import AnomalyDetection, Incident, Notification
 from backend.app.models.processing import ModelVersion, ProcessingJob
 from backend.app.services.alerts import (
     alert_manager,
-    dispatch_optional_sms_webhook,
+    dispatch_external_alerts,
 )
 from backend.app.services.clip_extractor import extract_incident_clip_and_thumbnail
 from backend.app.services.storage import get_storage_backend
@@ -146,16 +146,38 @@ def run_video_processing_pipeline(db: Session, video_id: int, job_id: int) -> No
         db.commit()
 
         for idx, seg in enumerate(result["incidents"], start=1):
-            clip_key, thumb_key = extract_incident_clip_and_thumbnail(
+            # Prevent duplicate incidents & notifications when re-processing the same video
+            existing_inc = (
+                db.query(Incident)
+                .filter(
+                    Incident.video_id == video.id,
+                    Incident.start_timestamp_sec >= seg.start_timestamp_sec - 0.15,
+                    Incident.start_timestamp_sec <= seg.start_timestamp_sec + 0.15,
+                    Incident.end_timestamp_sec >= seg.end_timestamp_sec - 0.15,
+                    Incident.end_timestamp_sec <= seg.end_timestamp_sec + 0.15,
+                )
+                .first()
+            )
+            if existing_inc:
+                continue
+
+            clip_key, thumb_key, clip_err = extract_incident_clip_and_thumbnail(
                 video_path=local_video_path,
                 storage=storage,
                 camera_id=camera.id,
                 video_id=video.id,
                 incident_idx=idx,
+                job_id=job.id,
                 start_sec=seg.start_timestamp_sec,
                 end_sec=seg.end_timestamp_sec,
                 peak_bbox=seg.bounding_box,
+                pre_buffer_sec=settings.INCIDENT_CLIP_PRE_SEC,
+                post_buffer_sec=settings.INCIDENT_CLIP_POST_SEC,
             )
+            explanation = seg.explanation
+            if clip_err:
+                explanation = f"{explanation} [Clip extraction error: {clip_err}]"
+
             incident = Incident(
                 camera_id=camera.id,
                 video_id=video.id,
@@ -167,7 +189,7 @@ def run_video_processing_pipeline(db: Session, video_id: int, job_id: int) -> No
                 severity=seg.severity,
                 status="unreviewed",
                 bounding_box=seg.bounding_box,
-                explanation=seg.explanation,
+                explanation=explanation,
                 clip_storage_key=clip_key,
                 thumbnail_key=thumb_key,
             )
@@ -202,8 +224,10 @@ def run_video_processing_pipeline(db: Session, video_id: int, job_id: int) -> No
                 "created_at": notif.created_at.isoformat(),
             }
             alert_manager.broadcast_sync(alert_payload)
-            if incident.severity in {"high", "critical"}:
-                dispatch_optional_sms_webhook(alert_payload)
+            try:
+                dispatch_external_alerts(alert_payload)
+            except Exception as exc:
+                logger.warning("External alert dispatch error (ignored): %s", exc)
 
         unique_track_ids = set()
         total_person_detections = 0

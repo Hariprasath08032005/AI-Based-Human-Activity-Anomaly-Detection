@@ -6,6 +6,7 @@ import { useAuth } from "./AuthContext";
 interface WebSocketContextValue {
   alerts: NotificationItem[];
   unacknowledgedCount: number;
+  wsConnected: boolean;
   refreshAlerts: () => Promise<void>;
   acknowledgeAlert: (id: number) => Promise<void>;
 }
@@ -15,6 +16,7 @@ const WebSocketContext = createContext<WebSocketContextValue | undefined>(undefi
 export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { token } = useAuth();
   const [alerts, setAlerts] = useState<NotificationItem[]>([]);
+  const [wsConnected, setWsConnected] = useState(false);
   const [toast, setToast] = useState<{ open: boolean; text: string; severity: "warning" | "error" | "info" }>({
     open: false,
     text: "",
@@ -39,34 +41,54 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   useEffect(() => {
     if (!token) {
       setAlerts([]);
+      setWsConnected(false);
       return;
     }
     refreshAlerts();
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${protocol}//${window.location.host}/api/v1/ws/alerts?token=${encodeURIComponent(
-      token
-    )}`;
-    const ws = new WebSocket(wsUrl);
+    let closedByCleanup = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | undefined;
 
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.type === "new_incident") {
-          setToast({
-            open: true,
-            text: `${data.title}: ${data.message}`,
-            severity: data.severity === "critical" || data.severity === "high" ? "error" : "warning",
-          });
-          refreshAlerts();
+    const connect = () => {
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${protocol}//${window.location.host}/api/v1/ws/alerts?token=${encodeURIComponent(
+        token
+      )}`;
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => setWsConnected(true);
+      ws.onerror = () => setWsConnected(false);
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (!closedByCleanup) {
+          reconnectTimer = window.setTimeout(connect, 5000);
         }
-      } catch {
-        // ignore non-json
-      }
+      };
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === "new_incident") {
+            setToast({
+              open: true,
+              text: `${data.title}: ${data.message}`,
+              severity: data.severity === "critical" || data.severity === "high" ? "error" : "warning",
+            });
+            refreshAlerts();
+          }
+        } catch {
+          // ignore non-json
+        }
+      };
     };
 
+    connect();
+    const pollTimer = window.setInterval(refreshAlerts, 30000);
+
     return () => {
-      ws.close();
+      closedByCleanup = true;
+      window.clearInterval(pollTimer);
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      ws?.close();
     };
   }, [token, refreshAlerts]);
 
@@ -74,7 +96,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   return (
     <WebSocketContext.Provider
-      value={{ alerts, unacknowledgedCount, refreshAlerts, acknowledgeAlert }}
+      value={{ alerts, unacknowledgedCount, wsConnected, refreshAlerts, acknowledgeAlert }}
     >
       {children}
       <Snackbar

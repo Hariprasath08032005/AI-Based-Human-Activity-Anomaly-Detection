@@ -73,12 +73,22 @@ class Settings(BaseSettings):
     ]
 
     # Optional Notification Webhooks / Email (disabled by default, no paid services required)
+    ALERT_DISPATCH_MODE: str = "disabled"  # disabled | log | live
+    ALERT_EMAIL_ENABLED: bool = False
+    ALERT_RECIPIENT_EMAIL: str | None = None
     SMTP_HOST: str | None = None
     SMTP_PORT: int = 587
     SMTP_USER: str | None = None
     SMTP_PASSWORD: str | None = None
     ALERT_FROM_EMAIL: str | None = None
+    ALERT_SMS_ENABLED: bool = False
     SMS_WEBHOOK_URL: str | None = None
+    ALERT_WHATSAPP_ENABLED: bool = False
+    WHATSAPP_WEBHOOK_URL: str | None = None
+
+    # Incident Clip Extraction Buffers (seconds before & after event)
+    INCIDENT_CLIP_PRE_SEC: float = 1.5
+    INCIDENT_CLIP_POST_SEC: float = 1.5
 
 
 @lru_cache

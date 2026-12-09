@@ -17,6 +17,7 @@ class IncidentFeedbackOut(BaseModel):
     id: int
     incident_id: int
     user_id: Optional[int] = None
+    reviewer_username: Optional[str] = None
     decision: str
     notes: Optional[str] = None
     suggested_threshold: Optional[float] = None
@@ -41,6 +42,7 @@ class IncidentOut(BaseModel):
     clip_storage_key: Optional[str] = None
     thumbnail_key: Optional[str] = None
     reviewed_by: Optional[int] = None
+    reviewed_by_username: Optional[str] = None
     reviewed_at: Optional[datetime] = None
     created_at: datetime
     feedback_items: List[IncidentFeedbackOut] = []

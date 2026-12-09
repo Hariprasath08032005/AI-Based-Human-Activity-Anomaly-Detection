@@ -6,7 +6,9 @@ import {
   Button,
   Card,
   CardContent,
+  Checkbox,
   Chip,
+  FormControlLabel,
   Grid,
   LinearProgress,
   MenuItem,
@@ -39,6 +41,7 @@ export const VideoUploadPage: React.FC = () => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState<number>(0);
+  const [processImmediately, setProcessImmediately] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [uploadedVideo, setUploadedVideo] = useState<VideoItem | null>(null);
 
@@ -111,7 +114,7 @@ export const VideoUploadPage: React.FC = () => {
     try {
       const form = new FormData();
       form.append("camera_id", String(cameraId));
-      form.append("process_immediately", "true");
+      form.append("process_immediately", String(processImmediately));
       form.append("file", file);
 
       const res = await api.post<VideoItem>("/videos/upload", form, {
@@ -271,13 +274,34 @@ export const VideoUploadPage: React.FC = () => {
                 </Box>
               )}
 
+              <Box>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={processImmediately}
+                      onChange={(e) => setProcessImmediately(e.target.checked)}
+                      disabled={uploading}
+                    />
+                  }
+                  label="Run anomaly detection immediately after upload"
+                />
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ ml: 4 }}>
+                  Uncheck this to upload footage without running anomaly detection. This can be used
+                  when preparing training footage.
+                </Typography>
+              </Box>
+
               <Button
                 variant="contained"
                 size="large"
                 disabled={!file || !cameraId || uploading}
                 onClick={handleUpload}
               >
-                {uploading ? `Uploading (${uploadPct}%)...` : "Upload & Run Anomaly Detection"}
+                {uploading
+                  ? `Uploading (${uploadPct}%)...`
+                  : processImmediately
+                  ? "Upload & Run Anomaly Detection"
+                  : "Upload Video (Skip Detection)"}
               </Button>
             </CardContent>
           </Card>

@@ -164,6 +164,25 @@ class RTSPStreamIngestor:
             cap.release()
 
 
+def probe_rtsp_stream(rtsp_url: str) -> Tuple[bool, str]:
+    """Attempt a real OpenCV connection to an RTSP/ONVIF stream without logging credentials."""
+    cap = None
+    try:
+        cap = cv2.VideoCapture(rtsp_url)
+        if not cap.isOpened():
+            return False, "Unable to open live RTSP/ONVIF stream."
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            return False, "Connected to stream endpoint, but no video frame was received."
+        h, w = frame.shape[:2]
+        return True, f"Stream online ({w}x{h} frame received)."
+    except Exception:
+        return False, "Stream connection probe failed."
+    finally:
+        if cap is not None:
+            cap.release()
+
+
 _BROWSER_SAFE_H264_FOURCCS = {"avc1", "h264", "H264", "x264", "X264", "hev1", "hvc1"}
 
 

@@ -148,12 +148,15 @@ def seed(db_session=None) -> None:
             db.commit()
             print("Created default camera: CAM-01 Main Walkway")
 
-        trained_ckpt = ROOT / "data" / "storage" / "models" / "conv_autoencoder_baseline.pt"
-        trained_onnx = ROOT / "data" / "storage" / "models" / "conv_autoencoder_baseline.onnx"
+        from backend.app.services.storage import get_storage_backend
+
+        storage = get_storage_backend()
+        ckpt_key = "models/conv_autoencoder_baseline.pt"
+        onnx_key = "models/conv_autoencoder_baseline.onnx"
         eval_json = ROOT / "data" / "storage" / "models" / "evaluation_metrics.json"
 
         if db.query(ModelVersion).count() == 0:
-            if trained_ckpt.exists():
+            if storage.exists(ckpt_key):
                 metrics = (
                     json.loads(eval_json.read_text(encoding="utf-8"))
                     if eval_json.exists()
@@ -163,10 +166,8 @@ def seed(db_session=None) -> None:
                     name="ConvAutoencoder Baseline",
                     architecture="conv_autoencoder",
                     version="1.0.0",
-                    checkpoint_key="models/conv_autoencoder_baseline.pt",
-                    onnx_key="models/conv_autoencoder_baseline.onnx"
-                    if trained_onnx.exists()
-                    else None,
+                    checkpoint_key=ckpt_key,
+                    onnx_key=onnx_key if storage.exists(onnx_key) else None,
                     status="ready",
                     is_active=True,
                     training_dataset="normal_walkway.mp4",

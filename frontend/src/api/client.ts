@@ -49,7 +49,8 @@ export interface Camera {
   location_group: string;
   scene_description?: string;
   source_type: "upload" | "rtsp";
-  rtsp_url?: string;
+  rtsp_url_masked?: string;
+  has_rtsp_url?: boolean;
   target_fps: number;
   resolution_width: number;
   resolution_height: number;
@@ -162,6 +163,8 @@ export interface NotificationItem {
 export interface ModelVersion {
   id: number;
   name: string;
+  camera_id?: number | null;
+  camera_name?: string;
   architecture: string;
   version: string;
   checkpoint_key?: string;

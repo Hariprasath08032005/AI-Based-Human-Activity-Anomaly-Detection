@@ -16,6 +16,9 @@ class ModelVersion(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
+    camera_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("cameras.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     architecture: Mapped[str] = mapped_column(
         String(64), default="conv_autoencoder", nullable=False
     )

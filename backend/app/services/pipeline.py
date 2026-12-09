@@ -63,13 +63,28 @@ def run_video_processing_pipeline(db: Session, video_id: int, job_id: int) -> No
         job.progress_pct = 15.0
         db.commit()
 
-        # Find active trained model version (if registered and ready)
+        # Find active trained model for this camera/scene first, falling back to global active model
         active_model: Optional[ModelVersion] = (
             db.query(ModelVersion)
-            .filter(ModelVersion.is_active == True, ModelVersion.status == "ready")  # noqa: E712
+            .filter(
+                ModelVersion.camera_id == camera.id,
+                ModelVersion.is_active == True,  # noqa: E712
+                ModelVersion.status == "ready",
+            )
             .order_by(ModelVersion.id.desc())
             .first()
         )
+        if not active_model:
+            active_model = (
+                db.query(ModelVersion)
+                .filter(
+                    ModelVersion.camera_id.is_(None),
+                    ModelVersion.is_active == True,  # noqa: E712
+                    ModelVersion.status == "ready",
+                )
+                .order_by(ModelVersion.id.desc())
+                .first()
+            )
         ckpt_path: Optional[Path] = None
         onnx_path: Optional[Path] = None
         input_size = 64
@@ -80,6 +95,11 @@ def run_video_processing_pipeline(db: Session, video_id: int, job_id: int) -> No
                 onnx_path = storage.resolve_local_path(active_model.onnx_key)
             elif active_model.checkpoint_key and storage.exists(active_model.checkpoint_key):
                 ckpt_path = storage.resolve_local_path(active_model.checkpoint_key)
+            else:
+                raise RuntimeError(
+                    f"Active model '{active_model.name}' ({active_model.version}) is marked ready "
+                    "but its checkpoint file is missing from storage."
+                )
 
         pipeline = AnomalyInferencePipeline(
             checkpoint_path=ckpt_path,

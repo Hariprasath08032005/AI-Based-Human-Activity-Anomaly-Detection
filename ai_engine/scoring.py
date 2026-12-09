@@ -172,7 +172,11 @@ class AnomalyScorer:
                 }
 
         # If no person bbox was detected but spatial anomaly exists, localize peak spatial region
-        if peak_bbox is None and smoothed >= threshold_used and spatial_max > 0:
+        smoothed_out = round(smoothed, 4)
+        threshold_out = round(threshold_used, 4)
+        is_anomaly = bool(smoothed_out >= threshold_out)
+
+        if peak_bbox is None and is_anomaly and spatial_max > 0:
             py, px = np.unravel_index(np.argmax(spatial_full), spatial_full.shape)
             box_r = max(24, min(w, h) // 6)
             peak_bbox = {
@@ -182,14 +186,13 @@ class AnomalyScorer:
                 "y2": float(min(h, py + box_r)),
             }
 
-        is_anomaly = bool(smoothed >= threshold_used)
         return FrameAnomalyResult(
             frame_index=frame_features.frame_index,
             timestamp_sec=frame_features.timestamp_sec,
             raw_mse=round(raw_mse, 6),
             frame_score=round(frame_score, 4),
-            smoothed_score=round(smoothed, 4),
-            threshold_used=round(threshold_used, 4),
+            smoothed_score=smoothed_out,
+            threshold_used=threshold_out,
             is_anomaly=is_anomaly,
             spatial_error_map=spatial_norm,
             person_scores=person_scores,

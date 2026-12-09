@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,7 @@ from backend.app.api.deps import get_current_user
 from backend.app.core.database import get_db
 from backend.app.models.camera import Camera, Video
 from backend.app.models.incident import AnomalyDetection, Incident, Notification
-from backend.app.models.processing import ModelVersion
+from backend.app.models.processing import ModelVersion, ProcessingJob
 from backend.app.models.user import User
 from backend.app.schemas.analytics import AnalyticsOverview, DashboardSummary
 
@@ -107,15 +107,49 @@ def get_analytics_overview(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> AnalyticsOverview:
-    # 1. Camera-wise incident distribution
     cameras = {c.id: c for c in db.query(Camera).all()}
-    inc_q = db.query(Incident)
+    selected_camera: Optional[Camera] = None
     if camera_id is not None:
+        selected_camera = cameras.get(camera_id)
+        if not selected_camera:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Camera not found."
+            )
+
+    selected_video: Optional[Video] = None
+    if video_id is not None:
+        selected_video = db.query(Video).filter(Video.id == video_id).first()
+        if not selected_video:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Video not found."
+            )
+        if camera_id is not None and selected_video.camera_id != camera_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected video does not belong to the selected camera.",
+            )
+
+    effective_camera_id = (
+        camera_id
+        if camera_id is not None
+        else (selected_video.camera_id if selected_video else None)
+    )
+
+    # 1. Incidents scoped by video_id or camera_id
+    inc_q = db.query(Incident)
+    if video_id is not None:
+        inc_q = inc_q.filter(Incident.video_id == video_id)
+    elif camera_id is not None:
         inc_q = inc_q.filter(Incident.camera_id == camera_id)
     incidents = inc_q.all()
 
     cam_counts: Dict[int, Dict[str, Any]] = {}
-    for cid, cam in cameras.items():
+    scoped_cameras = (
+        {effective_camera_id: cameras[effective_camera_id]}
+        if (effective_camera_id is not None and effective_camera_id in cameras)
+        else cameras
+    )
+    for cid, cam in scoped_cameras.items():
         cam_counts[cid] = {
             "camera_id": cid,
             "camera_name": cam.name,
@@ -168,36 +202,107 @@ def get_analytics_overview(
     total_true = sum(1 for i in incidents if i.status == "true_alert")
     false_alarm_rate = round((total_false / total_reviewed) * 100.0, 2) if total_reviewed > 0 else 0.0
 
-    # Score timeline
+    # Score timeline (isolated to video_id if provided, else latest 120 detections in scope)
     det_q = db.query(AnomalyDetection)
     if video_id is not None:
+        latest_det_job_id = (
+            db.query(func.max(AnomalyDetection.job_id))
+            .filter(AnomalyDetection.video_id == video_id)
+            .scalar()
+        )
         det_q = det_q.filter(AnomalyDetection.video_id == video_id)
-    elif camera_id is not None:
-        det_q = det_q.filter(AnomalyDetection.camera_id == camera_id)
-    dets = det_q.order_by(AnomalyDetection.id.desc()).limit(120).all()
-    dets.reverse()
+        if latest_det_job_id is not None:
+            det_q = det_q.filter(AnomalyDetection.job_id == latest_det_job_id)
+        dets = det_q.order_by(
+            AnomalyDetection.frame_index.asc(), AnomalyDetection.id.asc()
+        ).all()
+    else:
+        latest_jobs_sq = (
+            db.query(
+                AnomalyDetection.video_id.label("video_id"),
+                func.max(AnomalyDetection.job_id).label("job_id"),
+            )
+            .group_by(AnomalyDetection.video_id)
+            .subquery()
+        )
+        det_q = det_q.join(
+            latest_jobs_sq,
+            (AnomalyDetection.video_id == latest_jobs_sq.c.video_id)
+            & (AnomalyDetection.job_id == latest_jobs_sq.c.job_id),
+        )
+        if camera_id is not None:
+            det_q = det_q.filter(AnomalyDetection.camera_id == camera_id)
+        dets = det_q.order_by(AnomalyDetection.id.desc()).limit(120).all()
+        dets.reverse()
+
+    vid_ids_in_timeline = {d.video_id for d in dets}
+    vid_names: Dict[int, str] = {}
+    if vid_ids_in_timeline:
+        vid_names = dict(
+            db.query(Video.id, Video.filename)
+            .filter(Video.id.in_(vid_ids_in_timeline))
+            .all()
+        )
+
     score_timeline = [
         {
             "timestamp_sec": d.timestamp_sec,
+            "frame_index": d.frame_index,
             "video_id": d.video_id,
+            "video_filename": vid_names.get(d.video_id, f"Video #{d.video_id}"),
+            "camera_id": d.camera_id,
             "frame_score": d.frame_score,
             "smoothed_score": d.smoothed_score,
             "threshold_used": d.threshold_used,
+            "is_anomaly": d.is_anomaly,
             "person_count": d.person_count,
         }
         for d in dets
     ]
 
-    active_model = (
-        db.query(ModelVersion)
-        .filter(ModelVersion.is_active == True)  # noqa: E712
-        .order_by(ModelVersion.id.desc())
-        .first()
-    )
+    # Active model scoped to selected camera (with global fallback) or global when unfiltered
+    active_model: Optional[ModelVersion] = None
+    model_scope = "global"
+    if effective_camera_id is not None:
+        active_model = (
+            db.query(ModelVersion)
+            .filter(
+                ModelVersion.camera_id == effective_camera_id,
+                ModelVersion.is_active == True,  # noqa: E712
+                ModelVersion.status == "ready",
+            )
+            .order_by(ModelVersion.id.desc())
+            .first()
+        )
+        if active_model:
+            model_scope = "camera"
+        else:
+            active_model = (
+                db.query(ModelVersion)
+                .filter(
+                    ModelVersion.camera_id.is_(None),
+                    ModelVersion.is_active == True,  # noqa: E712
+                    ModelVersion.status == "ready",
+                )
+                .order_by(ModelVersion.id.desc())
+                .first()
+            )
+            if active_model:
+                model_scope = "global_fallback"
+    else:
+        active_model = (
+            db.query(ModelVersion)
+            .filter(ModelVersion.is_active == True)  # noqa: E712
+            .order_by(ModelVersion.id.desc())
+            .first()
+        )
+
     model_metrics = {
         "model_name": active_model.name if active_model else "None",
         "version": active_model.version if active_model else "N/A",
         "status": active_model.status if active_model else "not_trained",
+        "scope": model_scope,
+        "camera_id": active_model.camera_id if active_model else None,
         "metrics": active_model.metrics if (active_model and active_model.metrics) else {},
     }
 

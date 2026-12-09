@@ -10,7 +10,10 @@ import torch
 
 from ai_engine.detector import PersonDetector
 from ai_engine.features import FeatureExtractor
-from ai_engine.models.autoencoder import load_autoencoder_checkpoint
+from ai_engine.models.autoencoder import (
+    load_autoencoder_checkpoint,
+    load_autoencoder_metadata,
+)
 from ai_engine.models.onnx_export import ONNXAutoencoderRunner
 from ai_engine.pose import PoseExtractor
 from ai_engine.scoring import (
@@ -56,6 +59,13 @@ class AnomalyInferencePipeline:
 
         if onnx_path and Path(onnx_path).exists():
             self.onnx_runner = ONNXAutoencoderRunner(onnx_path)
+            onnx_shape = self.onnx_runner.session.get_inputs()[0].shape
+            if len(onnx_shape) == 4 and isinstance(onnx_shape[-1], int) and onnx_shape[-1] > 0:
+                self.input_size = int(onnx_shape[-1])
+            if checkpoint_path and Path(checkpoint_path).exists():
+                self.calibration, _, ckpt_input_size = load_autoencoder_metadata(checkpoint_path)
+                if ckpt_input_size > 0:
+                    self.input_size = ckpt_input_size
             self.inference_mode = "trained"
         elif checkpoint_path and Path(checkpoint_path).exists():
             self.torch_model, self.calibration, meta = load_autoencoder_checkpoint(

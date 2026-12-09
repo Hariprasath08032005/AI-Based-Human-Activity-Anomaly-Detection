@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ai_engine.inference import AnomalyInferencePipeline
@@ -93,9 +94,9 @@ def run_video_processing_pipeline(db: Session, video_id: int, job_id: int) -> No
             job.model_version_id = active_model.id
             if active_model.onnx_key and storage.exists(active_model.onnx_key):
                 onnx_path = storage.resolve_local_path(active_model.onnx_key)
-            elif active_model.checkpoint_key and storage.exists(active_model.checkpoint_key):
+            if active_model.checkpoint_key and storage.exists(active_model.checkpoint_key):
                 ckpt_path = storage.resolve_local_path(active_model.checkpoint_key)
-            else:
+            if not onnx_path and not ckpt_path:
                 raise RuntimeError(
                     f"Active model '{active_model.name}' ({active_model.version}) is marked ready "
                     "but its checkpoint file is missing from storage."
@@ -171,10 +172,19 @@ def run_video_processing_pipeline(db: Session, video_id: int, job_id: int) -> No
                 db.query(Incident)
                 .filter(
                     Incident.video_id == video.id,
-                    Incident.start_timestamp_sec >= seg.start_timestamp_sec - 0.15,
-                    Incident.start_timestamp_sec <= seg.start_timestamp_sec + 0.15,
-                    Incident.end_timestamp_sec >= seg.end_timestamp_sec - 0.15,
-                    Incident.end_timestamp_sec <= seg.end_timestamp_sec + 0.15,
+                    or_(
+                        (
+                            (Incident.start_timestamp_sec >= seg.start_timestamp_sec - 0.15)
+                            & (Incident.start_timestamp_sec <= seg.start_timestamp_sec + 0.15)
+                            & (Incident.end_timestamp_sec >= seg.end_timestamp_sec - 0.15)
+                            & (Incident.end_timestamp_sec <= seg.end_timestamp_sec + 0.15)
+                        ),
+                        (
+                            or_(Incident.job_id != job.id, Incident.job_id.is_(None))
+                            & (Incident.start_timestamp_sec <= seg.end_timestamp_sec + 0.15)
+                            & (Incident.end_timestamp_sec >= seg.start_timestamp_sec - 0.15)
+                        ),
+                    ),
                 )
                 .first()
             )

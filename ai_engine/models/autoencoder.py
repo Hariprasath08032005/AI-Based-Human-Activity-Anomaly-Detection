@@ -195,3 +195,14 @@ def load_autoencoder_checkpoint(
     calibration = ckpt.get("calibration", {})
     metadata = ckpt.get("metadata", {})
     return model, calibration, metadata
+
+
+def load_autoencoder_metadata(
+    path: str | Path,
+) -> Tuple[Dict[str, float], Dict[str, Any], int]:
+    """Load calibration stats, metadata, and input_size from a checkpoint without building weights."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    calibration = ckpt.get("calibration", {}) or {}
+    metadata = ckpt.get("metadata", {}) or {}
+    input_size = int(ckpt.get("input_size", 64))
+    return calibration, metadata, input_size
